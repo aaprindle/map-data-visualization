@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   Flame,
   ShieldAlert,
@@ -39,8 +39,10 @@ interface DossierPanelProps {
   osmRoads: OsmLineGeoJSON | null;
   evolutionStageIdx: number;
   isWatchingEvolution: boolean;
+  isCompact: boolean;
   isCollapsed: boolean;
-  requestedTab?: { tab: DossierTab; ts: number } | null;
+  activeTab: DossierTab;
+  onTabChange: (tab: DossierTab) => void;
   onToggleCollapse: () => void;
   onSelectStage: (idx: number) => void;
   onToggleWatchEvolution: () => void;
@@ -55,20 +57,17 @@ export const DossierPanel: React.FC<DossierPanelProps> = ({
   osmRoads,
   evolutionStageIdx,
   isWatchingEvolution,
+  isCompact,
   isCollapsed,
-  requestedTab,
+  activeTab,
+  onTabChange,
   onToggleCollapse,
   onSelectStage,
   onToggleWatchEvolution,
   onFlyToPoint
 }) => {
-  const [tab, setTab] = useState<DossierTab>('evolution');
-
-  useEffect(() => {
-    if (requestedTab) {
-      setTab(requestedTab.tab);
-    }
-  }, [requestedTab]);
+  const tab = activeTab;
+  const setTab = onTabChange;
 
   const spatialImpact = useMemo(
     () =>
@@ -83,6 +82,7 @@ export const DossierPanel: React.FC<DossierPanelProps> = ({
   );
 
   if (isCollapsed) {
+    if (isCompact) return null;
     return (
       <button
         type="button"
@@ -98,17 +98,22 @@ export const DossierPanel: React.FC<DossierPanelProps> = ({
 
   if (!selectedFire && !activeDossier) {
     return (
-      <aside className="right-dossier-drawer glass-panel" id="dossier-panel-empty">
+      <aside className={`right-dossier-drawer glass-panel ${isCompact ? 'sheet-panel' : ''}`} id="dossier-panel-empty">
+        {isCompact && (
+          <div className="sheet-handle-bar" aria-hidden="true">
+            <span className="sheet-handle-pill" />
+          </div>
+        )}
         <div className="dossier-header">
           <div className="dossier-eyebrow">
             <span className="badge-pill year">NAPA VALLEY ARCHIVE</span>
-            <button type="button" className="subtle-icon-btn" onClick={onToggleCollapse} title="Collapse Panel">
-              <X size={15} />
+            <button type="button" className="subtle-icon-btn" onClick={onToggleCollapse} aria-label="Close Dossier" title="Collapse Panel">
+              <X size={16} />
             </button>
           </div>
           <h2 className="dossier-title">Select a Wildfire Perimeter</h2>
           <p className="dossier-subtitle">
-            Click any of the 259 CAL FIRE perimeters on the 3D terrain map to inspect ignition cause,
+            Tap any of the 259 CAL FIRE perimeters on the 3D terrain map to inspect ignition cause,
             multi-day evolution, tactical response, public policy legacy, and real-time OpenStreetMap impact.
           </p>
         </div>
@@ -130,7 +135,12 @@ export const DossierPanel: React.FC<DossierPanelProps> = ({
     ];
 
   return (
-    <aside className="right-dossier-drawer glass-panel" id="dossier-panel">
+    <aside className={`right-dossier-drawer glass-panel ${isCompact ? 'sheet-panel' : ''}`} id="dossier-panel">
+      {isCompact && (
+        <div className="sheet-handle-bar" aria-hidden="true">
+          <span className="sheet-handle-pill" />
+        </div>
+      )}
       {/* Compact Editorial Header */}
       <div className="dossier-header">
         <div className="dossier-eyebrow">
@@ -146,9 +156,10 @@ export const DossierPanel: React.FC<DossierPanelProps> = ({
             type="button"
             className="subtle-icon-btn"
             onClick={onToggleCollapse}
-            title="Collapse Dossier to Maximize 3D Map"
+            aria-label="Collapse Dossier"
+            title={isCompact ? 'Close Dossier Sheet' : 'Collapse Dossier to Maximize 3D Map'}
           >
-            <PanelRightClose size={15} />
+            {isCompact ? <X size={16} /> : <PanelRightClose size={15} />}
           </button>
         </div>
 

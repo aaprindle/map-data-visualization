@@ -3,6 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type {
   BasemapStyle,
+  CountyGeoJSON,
   FireFeature,
   FireGeoJSON,
   LayerToggles,
@@ -10,14 +11,28 @@ import type {
   OsmPoiGeoJSON,
   ViewMode
 } from '../types/fire';
-import { NAPA_LANDMARKS, type LandmarkDossier } from '../data/landmarkFires';
+import type { LandmarkDossier } from '../data/landmarkFires';
+import {
+  BASEMAP_TILES,
+  DECADE_FILL_EXPR,
+  OVERVIEW_BEARING_3D,
+  OVERVIEW_CENTER,
+  OVERVIEW_PITCH_3D,
+  OVERVIEW_ZOOM_DESKTOP,
+  OVERVIEW_ZOOM_MOBILE,
+  buildLandmarksGeoJSON,
+  createCirclePolygon,
+  formatFirePopupHtml,
+  formatLandmarkPopupHtml,
+  formatPoiPopupHtml
+} from '../map/mapConfig';
 
 // Point MapLibre GL JS v6 explicitly at Vite-bundled worker asset so GeoJSON & DEM workers load cleanly
 maplibregl.setWorkerUrl(new URL(maplibreWorkerUrl, window.location.href).href);
 
 interface NapaFireMapProps {
   firesData: FireGeoJSON | null;
-  countiesData: any | null;
+  countiesData: CountyGeoJSON | null;
   osmPois: OsmPoiGeoJSON | null;
   osmPower: OsmLineGeoJSON | null;
   osmRoads: OsmLineGeoJSON | null;
@@ -33,77 +48,12 @@ interface NapaFireMapProps {
   evolutionStageIdx: number;
   isOrbiting3D: boolean;
   onStopOrbit3D: () => void;
+  isMobile: boolean;
+  isCompact: boolean;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
   flyToCoords: { lon: number; lat: number; zoom?: number; ts: number } | null;
   onSelectFire: (fire: FireFeature) => void;
-}
-
-const BASEMAP_TILES: Record<BasemapStyle, { tiles: string[]; attribution: string; maxzoom: number }> = {
-  dark_terrain: {
-    tiles: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-    ],
-    attribution: '© Esri, OpenStreetMap, CAL FIRE FRAP, AWS Open Terrain',
-    maxzoom: 16
-  },
-  osm_standard: {
-    tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-    attribution: '© OpenStreetMap contributors, CAL FIRE FRAP',
-    maxzoom: 18
-  },
-  topo_relief: {
-    tiles: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'
-    ],
-    attribution: '© Esri, USGS, OpenStreetMap, CAL FIRE FRAP',
-    maxzoom: 17
-  },
-  satellite_hybrid: {
-    tiles: [
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-    ],
-    attribution: '© Esri, Maxar, Earthstar Geographics, CAL FIRE FRAP',
-    maxzoom: 17
-  }
-};
-
-const OVERVIEW_CENTER: [number, number] = [-122.34, 38.52];
-const OVERVIEW_ZOOM = 9.5;
-const OVERVIEW_PITCH_3D = 40;
-const OVERVIEW_BEARING_3D = -10;
-
-const DECADE_FILL_EXPR: any = [
-  'match',
-  ['get', 'decade'],
-  '1960s', '#78350f',
-  '1970s', '#92400e',
-  '1980s', '#b45309',
-  '1990s', '#d97706',
-  '2000s', '#ea580c',
-  '2010s', '#dc2626',
-  '2020s', '#ef4444',
-  '#c2410c'
-];
-
-function createCirclePolygon(center: [number, number], radiusKm: number, points = 56) {
-  const coords: [number, number][] = [];
-  const distanceX = radiusKm / (111.32 * Math.cos((center[1] * Math.PI) / 180));
-  const distanceY = radiusKm / 110.574;
-
-  for (let i = 0; i < points; i++) {
-    const theta = (i / points) * (2 * Math.PI);
-    coords.push([center[0] + distanceX * Math.cos(theta), center[1] + distanceY * Math.sin(theta)]);
-  }
-  coords.push(coords[0]);
-  return {
-    type: 'Feature' as const,
-    properties: {},
-    geometry: {
-      type: 'Polygon' as const,
-      coordinates: [coords]
-    }
-  };
 }
 
 export const NapaFireMap: React.FC<NapaFireMapProps> = ({
@@ -124,6 +74,8 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
   evolutionStageIdx,
   isOrbiting3D,
   onStopOrbit3D,
+  isMobile,
+  isCompact,
   leftCollapsed,
   rightCollapsed,
   flyToCoords,
@@ -135,45 +87,55 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
   const originMarkerRef = useRef<maplibregl.Marker | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
-  // Keep latest values in refs so map.on('load') and event listeners never read stale closures
-  const firesDataRef = useRef(firesData);
-  const countiesDataRef = useRef(countiesData);
-  const osmPoisRef = useRef(osmPois);
-  const osmPowerRef = useRef(osmPower);
-  const osmRoadsRef = useRef(osmRoads);
-  const layersRef = useRef(layers);
-  const basemapRef = useRef(basemap);
-  const selectedYearRef = useRef(selectedYear);
-  const onSelectFireRef = useRef(onSelectFire);
-  const onStopOrbit3DRef = useRef(onStopOrbit3D);
-  const leftCollapsedRef = useRef(leftCollapsed);
-  const rightCollapsedRef = useRef(rightCollapsed);
-
-  const selectedFireRef = useRef(selectedFire);
-  const flyToRef = useRef(flyToCoords);
-
-  useEffect(() => {
-    firesDataRef.current = firesData;
-    countiesDataRef.current = countiesData;
-    osmPoisRef.current = osmPois;
-    osmPowerRef.current = osmPower;
-    osmRoadsRef.current = osmRoads;
-    layersRef.current = layers;
-    basemapRef.current = basemap;
-    selectedYearRef.current = selectedYear;
-    onSelectFireRef.current = onSelectFire;
-    onStopOrbit3DRef.current = onStopOrbit3D;
-    leftCollapsedRef.current = leftCollapsed;
-    rightCollapsedRef.current = rightCollapsed;
-    selectedFireRef.current = selectedFire;
-    flyToRef.current = flyToCoords;
+  // Sync latest props into refs so MapLibre callbacks never read stale closures
+  const latestRef = useRef({
+    firesData,
+    countiesData,
+    osmPois,
+    osmPower,
+    osmRoads,
+    layers,
+    basemap,
+    selectedYear,
+    onSelectFire,
+    onStopOrbit3D,
+    isMobile,
+    isCompact,
+    leftCollapsed,
+    rightCollapsed,
+    selectedFire,
+    flyToCoords
   });
 
-  // Initialize MapLibre GL JS with 3D Terrain, Atmospheric Sky, & OSM/CAL FIRE Vector Layers
+  useEffect(() => {
+    latestRef.current = {
+      firesData,
+      countiesData,
+      osmPois,
+      osmPower,
+      osmRoads,
+      layers,
+      basemap,
+      selectedYear,
+      onSelectFire,
+      onStopOrbit3D,
+      isMobile,
+      isCompact,
+      leftCollapsed,
+      rightCollapsed,
+      selectedFire,
+      flyToCoords
+    };
+  });
+
+  // Initialize MapLibre GL JS once
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
-    const tileCfg = BASEMAP_TILES[basemapRef.current];
+    const initial = latestRef.current;
+    const tileCfg = BASEMAP_TILES[initial.basemap];
+    const startZoom = initial.isMobile ? OVERVIEW_ZOOM_MOBILE : OVERVIEW_ZOOM_DESKTOP;
+
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
       attributionControl: false,
@@ -224,7 +186,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
         ]
       },
       center: OVERVIEW_CENTER,
-      zoom: OVERVIEW_ZOOM,
+      zoom: startZoom,
       pitch: OVERVIEW_PITCH_3D,
       bearing: OVERVIEW_BEARING_3D,
       maxPitch: 72,
@@ -233,8 +195,15 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     });
 
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
-    map.addControl(new maplibregl.ScaleControl({ maxWidth: 100, unit: 'imperial' }), 'bottom-right');
+    map.addControl(new maplibregl.ScaleControl({ maxWidth: 96, unit: 'imperial' }), 'bottom-right');
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
+
+    if (initial.isMobile) {
+      requestAnimationFrame(() => {
+        const attrib = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
+        attrib?.classList.remove('maplibregl-compact-show');
+      });
+    }
 
     popupRef.current = new maplibregl.Popup({
       closeButton: false,
@@ -243,13 +212,14 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     });
 
     map.on('dragstart', () => {
-      onStopOrbit3DRef.current();
+      latestRef.current.onStopOrbit3D();
     });
 
     map.once('style.load', () => {
-      const initLayers = layersRef.current;
+      const cur = latestRef.current;
+      const initLayers = cur.layers;
+      const emptyFC = { type: 'FeatureCollection' as const, features: [] };
 
-      // Enable 3D Terrain if toggled on
       try {
         if (initLayers.terrain3D) {
           map.setTerrain({ source: 'terrain-dem', exaggeration: 1.55 });
@@ -259,11 +229,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
       }
 
       // 1. Counties
-      map.addSource('counties', {
-        type: 'geojson',
-        data: countiesDataRef.current || { type: 'FeatureCollection', features: [] }
-      });
-
+      map.addSource('counties', { type: 'geojson', data: (cur.countiesData as any) || emptyFC });
       map.addLayer({
         id: 'neighbor-counties-line',
         type: 'line',
@@ -275,7 +241,6 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
           'line-dasharray': [3, 3]
         }
       });
-
       map.addLayer({
         id: 'napa-county-glow',
         type: 'line',
@@ -287,7 +252,6 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
           'line-blur': 3
         }
       });
-
       map.addLayer({
         id: 'napa-county-border',
         type: 'line',
@@ -300,12 +264,8 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
         }
       });
 
-      // 2. OSM Evacuation Corridors (Highways)
-      map.addSource('osm-roads', {
-        type: 'geojson',
-        data: osmRoadsRef.current || { type: 'FeatureCollection', features: [] }
-      });
-
+      // 2. OSM Evacuation Corridors
+      map.addSource('osm-roads', { type: 'geojson', data: (cur.osmRoads as any) || emptyFC });
       map.addLayer({
         id: 'osm-roads-line',
         type: 'line',
@@ -322,38 +282,26 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
       });
 
       // 3. Wildfire Perimeters
-      map.addSource('fires', {
-        type: 'geojson',
-        data: firesDataRef.current || { type: 'FeatureCollection', features: [] }
-      });
-
+      map.addSource('fires', { type: 'geojson', data: (cur.firesData as any) || emptyFC });
       map.addLayer({
         id: 'fires-historical-fill',
         type: 'fill',
         source: 'fires',
-        filter: ['<', ['get', 'year'], selectedYearRef.current],
-        paint: {
-          'fill-color': DECADE_FILL_EXPR,
-          'fill-opacity': 0.28
-        }
+        filter: ['<', ['get', 'year'], cur.selectedYear],
+        paint: { 'fill-color': DECADE_FILL_EXPR, 'fill-opacity': 0.28 }
       });
-
       map.addLayer({
         id: 'fires-historical-outline',
         type: 'line',
         source: 'fires',
-        filter: ['<', ['get', 'year'], selectedYearRef.current],
-        paint: {
-          'line-color': 'rgba(251, 146, 60, 0.4)',
-          'line-width': 0.9
-        }
+        filter: ['<', ['get', 'year'], cur.selectedYear],
+        paint: { 'line-color': 'rgba(251, 146, 60, 0.4)', 'line-width': 0.9 }
       });
-
       map.addLayer({
         id: 'fires-active-year-fill',
         type: 'fill',
         source: 'fires',
-        filter: ['==', ['get', 'year'], selectedYearRef.current],
+        filter: ['==', ['get', 'year'], cur.selectedYear],
         paint: {
           'fill-color': [
             'match',
@@ -366,82 +314,50 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
           'fill-opacity': 0.6
         }
       });
-
       map.addLayer({
         id: 'fires-active-year-glow',
         type: 'line',
         source: 'fires',
-        filter: ['==', ['get', 'year'], selectedYearRef.current],
-        paint: {
-          'line-color': '#fb923c',
-          'line-width': 5.5,
-          'line-blur': 3.5,
-          'line-opacity': 0.85
-        }
+        filter: ['==', ['get', 'year'], cur.selectedYear],
+        paint: { 'line-color': '#fb923c', 'line-width': 5.5, 'line-blur': 3.5, 'line-opacity': 0.85 }
       });
-
       map.addLayer({
         id: 'fires-active-year-outline',
         type: 'line',
         source: 'fires',
-        filter: ['==', ['get', 'year'], selectedYearRef.current],
-        paint: {
-          'line-color': '#fff7ed',
-          'line-width': 1.7
-        }
+        filter: ['==', ['get', 'year'], cur.selectedYear],
+        paint: { 'line-color': '#fff7ed', 'line-width': 1.7 }
       });
-
       map.addLayer({
         id: 'fires-selected-highlight',
         type: 'line',
         source: 'fires',
         filter: ['==', ['get', 'id'], 'NONE'],
-        paint: {
-          'line-color': '#fef08a',
-          'line-width': 3.2
-        }
+        paint: { 'line-color': '#fef08a', 'line-width': 3.2 }
       });
 
       // 4. Evolution Spread Wavefront
-      map.addSource('evolution-wave', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] }
-      });
-
+      map.addSource('evolution-wave', { type: 'geojson', data: emptyFC });
       map.addLayer({
         id: 'evolution-wave-fill',
         type: 'fill',
         source: 'evolution-wave',
-        paint: {
-          'fill-color': '#f97316',
-          'fill-opacity': 0.24
-        }
+        paint: { 'fill-color': '#f97316', 'fill-opacity': 0.24 }
       });
-
       map.addLayer({
         id: 'evolution-wave-ring',
         type: 'line',
         source: 'evolution-wave',
-        paint: {
-          'line-color': '#fef08a',
-          'line-width': 2.2,
-          'line-dasharray': [3, 2]
-        }
+        paint: { 'line-color': '#fef08a', 'line-width': 2.2, 'line-dasharray': [3, 2] }
       });
 
-      // 5. OSM High-Voltage Power Transmission Lines
-      map.addSource('osm-power', {
-        type: 'geojson',
-        data: osmPowerRef.current || { type: 'FeatureCollection', features: [] }
-      });
-
+      // 5. OSM High-Voltage Power Lines
+      map.addSource('osm-power', { type: 'geojson', data: (cur.osmPower as any) || emptyFC });
       map.addLayer({
         id: 'osm-power-lines',
         type: 'line',
         source: 'osm-power',
-        layout: {
-          visibility: initLayers.osmPowerLines ? 'visible' : 'none'
-        },
+        layout: { visibility: initLayers.osmPowerLines ? 'visible' : 'none' },
         paint: {
           'line-color': '#facc15',
           'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1.2, 13, 2.4],
@@ -450,20 +366,14 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
         }
       });
 
-      // 6. OSM Points of Interest (Wineries, Fire Stations, Hospitals)
-      map.addSource('osm-pois', {
-        type: 'geojson',
-        data: osmPoisRef.current || { type: 'FeatureCollection', features: [] }
-      });
-
+      // 6. OSM POIs (Wineries, Fire Stations, Hospitals)
+      map.addSource('osm-pois', { type: 'geojson', data: (cur.osmPois as any) || emptyFC });
       map.addLayer({
         id: 'osm-wineries-circle',
         type: 'circle',
         source: 'osm-pois',
         filter: ['==', ['get', 'category'], 'winery'],
-        layout: {
-          visibility: initLayers.osmWineries ? 'visible' : 'none'
-        },
+        layout: { visibility: initLayers.osmWineries ? 'visible' : 'none' },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 3, 13, 5.5],
           'circle-color': '#e11d48',
@@ -472,58 +382,27 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
           'circle-opacity': 0.9
         }
       });
-
       map.addLayer({
         id: 'osm-emergency-circle',
         type: 'circle',
         source: 'osm-pois',
         filter: ['in', ['get', 'category'], ['literal', ['fire_station', 'hospital']]],
-        layout: {
-          visibility: initLayers.osmEmergency ? 'visible' : 'none'
-        },
+        layout: { visibility: initLayers.osmEmergency ? 'visible' : 'none' },
         paint: {
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 4.5, 13, 7.5],
-          'circle-color': [
-            'match',
-            ['get', 'category'],
-            'hospital', '#22d3ee',
-            '#38bdf8'
-          ],
+          'circle-color': ['match', ['get', 'category'], 'hospital', '#22d3ee', '#38bdf8'],
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 1.8
         }
       });
 
       // 7. Napa Landmarks & AVAs
-      const landmarkGeoJSON = {
-        type: 'FeatureCollection' as const,
-        features: NAPA_LANDMARKS.map((lm) => ({
-          type: 'Feature' as const,
-          properties: {
-            name: lm.name,
-            category: lm.category,
-            note: lm.note || '',
-            label: lm.elevationFt ? `${lm.name} (${lm.elevationFt} ft)` : lm.name
-          },
-          geometry: {
-            type: 'Point' as const,
-            coordinates: lm.coords
-          }
-        }))
-      };
-
-      map.addSource('napa-landmarks', {
-        type: 'geojson',
-        data: landmarkGeoJSON
-      });
-
+      map.addSource('napa-landmarks', { type: 'geojson', data: buildLandmarksGeoJSON() });
       map.addLayer({
         id: 'napa-landmarks-circle',
         type: 'circle',
         source: 'napa-landmarks',
-        layout: {
-          visibility: initLayers.landmarks ? 'visible' : 'none'
-        },
+        layout: { visibility: initLayers.landmarks ? 'visible' : 'none' },
         paint: {
           'circle-radius': ['match', ['get', 'category'], 'town', 4, 'peak', 3.5, 3],
           'circle-color': [
@@ -539,7 +418,6 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
           'circle-stroke-width': 1.4
         }
       });
-
       map.addLayer({
         id: 'napa-landmarks-label',
         type: 'symbol',
@@ -568,38 +446,17 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
         }
       });
 
-      // Unified Interactive Hover (OSM POIs > Napa Landmarks > Fire Perimeters)
+      // Unified Interactive Hover (desktop pointer hover)
       map.on('mousemove', (e) => {
+        if (latestRef.current.isMobile) return;
+
         const poiLayers = ['osm-emergency-circle', 'osm-wineries-circle'].filter((id) =>
           Boolean(map.getLayer(id))
         );
         const poiHits = poiLayers.length ? map.queryRenderedFeatures(e.point, { layers: poiLayers }) : [];
-
         if (poiHits.length > 0) {
           map.getCanvas().style.cursor = 'pointer';
-          const p = poiHits[0].properties as any;
-          const catLabel =
-            p.category === 'fire_station'
-              ? '🚒 OSM FIRE STATION'
-              : p.category === 'hospital'
-              ? '🏥 OSM HOSPITAL'
-              : '🍷 OSM NAPA WINERY';
-          const badgeColor = p.category === 'winery' ? '#fb7185' : '#38bdf8';
-
-          popupRef.current
-            ?.setLngLat(e.lngLat)
-            .setHTML(
-              `<div style="display:flex;flex-direction:column;gap:3px;min-width:185px;">
-                <span style="font-family:var(--font-mono);font-size:10px;font-weight:700;color:${badgeColor};">${catLabel}</span>
-                <div style="font-size:13px;font-weight:600;color:#fff7ed;">${p.name}</div>
-                ${p.address ? `<div style="font-size:11px;color:#bfb6a8;">${p.address}</div>` : ''}
-                ${p.operator ? `<div style="font-size:11px;color:#86efac;">Operator: ${p.operator}</div>` : ''}
-                <div style="font-family:var(--font-mono);font-size:10px;color:#847b6e;margin-top:2px;">
-                  OSM #${p.osmId} • ${Number(p.lat).toFixed(4)}°N, ${Math.abs(Number(p.lon)).toFixed(4)}°W
-                </div>
-              </div>`
-            )
-            .addTo(map);
+          popupRef.current?.setLngLat(e.lngLat).setHTML(formatPoiPopupHtml(poiHits[0].properties || {})).addTo(map);
           return;
         }
 
@@ -607,25 +464,9 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
           Boolean(map.getLayer(id))
         );
         const fireHits = fireLayers.length ? map.queryRenderedFeatures(e.point, { layers: fireLayers }) : [];
-
         if (fireHits.length > 0) {
           map.getCanvas().style.cursor = 'pointer';
-          const p = fireHits[0].properties as any;
-          const acresFmt = Number(p.acres || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
-          popupRef.current
-            ?.setLngLat(e.lngLat)
-            .setHTML(
-              `<div style="display:flex;flex-direction:column;gap:3px;min-width:185px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                  <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:#fb923c;">${p.year}</span>
-                  <span style="font-family:var(--font-mono);font-size:11px;color:#fcd34d;">${acresFmt} acres</span>
-                </div>
-                <div style="font-size:13px;font-weight:600;color:#fff7ed;">${p.name} Fire</div>
-                <div style="font-size:11px;color:#bfb6a8;">Cause: ${p.cause}</div>
-                <div style="font-size:10px;color:#86efac;margin-top:2px;">Click for dossier & OSM spatial impact →</div>
-              </div>`
-            )
-            .addTo(map);
+          popupRef.current?.setLngLat(e.lngLat).setHTML(formatFirePopupHtml(fireHits[0].properties || {})).addTo(map);
           return;
         }
 
@@ -633,17 +474,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
         const lmHits = lmLayers.length ? map.queryRenderedFeatures(e.point, { layers: lmLayers }) : [];
         if (lmHits.length > 0) {
           map.getCanvas().style.cursor = 'pointer';
-          const p = lmHits[0].properties as any;
-          popupRef.current
-            ?.setLngLat(e.lngLat)
-            .setHTML(
-              `<div style="display:flex;flex-direction:column;gap:2px;min-width:160px;">
-                <span style="font-family:var(--font-mono);font-size:10px;font-weight:700;color:#4ade80;text-transform:uppercase;">${p.category}</span>
-                <div style="font-size:13px;font-weight:600;color:#fff7ed;">${p.label}</div>
-                ${p.note ? `<div style="font-size:11px;color:#bfb6a8;">${p.note}</div>` : ''}
-              </div>`
-            )
-            .addTo(map);
+          popupRef.current?.setLngLat(e.lngLat).setHTML(formatLandmarkPopupHtml(lmHits[0].properties || {})).addTo(map);
           return;
         }
 
@@ -655,16 +486,32 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
         popupRef.current?.remove();
       });
 
+      // Click / Tap selection (OSM POIs show popup on mobile tap; Fires open Dossier)
       map.on('click', (e) => {
+        const poiLayers = ['osm-emergency-circle', 'osm-wineries-circle'].filter((id) =>
+          Boolean(map.getLayer(id))
+        );
+        if (latestRef.current.isMobile && poiLayers.length) {
+          const poiHits = map.queryRenderedFeatures(e.point, { layers: poiLayers });
+          if (poiHits.length > 0) {
+            popupRef.current?.setLngLat(e.lngLat).setHTML(formatPoiPopupHtml(poiHits[0].properties || {})).addTo(map);
+            return;
+          }
+        }
+
         const fireLayers = ['fires-active-year-fill', 'fires-historical-fill'].filter((id) =>
           Boolean(map.getLayer(id))
         );
-        if (!fireLayers.length || !firesDataRef.current) return;
+        const fires = latestRef.current.firesData;
+        if (!fireLayers.length || !fires) return;
         const fireHits = map.queryRenderedFeatures(e.point, { layers: fireLayers });
-        if (!fireHits.length) return;
+        if (!fireHits.length) {
+          if (latestRef.current.isMobile) popupRef.current?.remove();
+          return;
+        }
         const clickedId = fireHits[0].properties?.id;
-        const matched = firesDataRef.current.features.find((f) => f.properties.id === clickedId);
-        if (matched) onSelectFireRef.current(matched);
+        const matched = fires.features.find((f) => f.properties.id === clickedId);
+        if (matched) latestRef.current.onSelectFire(matched);
       });
 
       setMapReady(true);
@@ -679,7 +526,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     };
   }, []);
 
-  // Sync GeoJSON sources whenever async data arrives OR map becomes ready
+  // Sync GeoJSON sources
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -695,7 +542,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     setData('osm-roads', osmRoads);
   }, [mapReady, firesData, countiesData, osmPois, osmPower, osmRoads]);
 
-  // Update Basemap tiles & attribution reliably
+  // Update Basemap tiles & attribution
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -704,9 +551,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     if (src) {
       (src as any).attribution = cfg.attribution;
       (src as any).maxzoom = cfg.maxzoom;
-      if (typeof src.setTiles === 'function') {
-        src.setTiles(cfg.tiles);
-      }
+      if (typeof src.setTiles === 'function') src.setTiles(cfg.tiles);
     }
     if (map.getLayer('terrain-hillshade')) {
       map.setPaintProperty(
@@ -725,9 +570,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     try {
       if (layers.terrain3D) {
         map.setTerrain({ source: 'terrain-dem', exaggeration: 1.55 });
-        if (map.getPitch() < 20) {
-          map.easeTo({ pitch: OVERVIEW_PITCH_3D, duration: 700 });
-        }
+        if (map.getPitch() < 20) map.easeTo({ pitch: OVERVIEW_PITCH_3D, duration: 700 });
       } else {
         map.setTerrain(null);
         map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
@@ -737,9 +580,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     }
 
     const setVis = (id: string, on: boolean) => {
-      if (map.getLayer(id)) {
-        map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-      }
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
     };
     setVis('osm-wineries-circle', layers.osmWineries);
     setVis('osm-emergency-circle', layers.osmEmergency);
@@ -750,7 +591,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     setVis('terrain-hillshade', layers.terrain3D);
   }, [mapReady, layers]);
 
-  // 3D Cinematic Orbit Animation Loop
+  // 3D Cinematic Orbit Animation
   useEffect(() => {
     if (!isOrbiting3D || !mapReady) return;
     const map = mapRef.current;
@@ -765,7 +606,7 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     return () => cancelAnimationFrame(animId);
   }, [mapReady, isOrbiting3D]);
 
-  // Update Wildfire Filters & Mode Styling (never blocked by tile fetches)
+  // Update Wildfire Filters & Mode Styling
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -784,8 +625,6 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
       map.setFilter('fires-active-year-outline', ['all', ['==', ['get', 'year'], selectedYear], causeCondition]);
       map.setPaintProperty('fires-active-year-fill', 'fill-opacity', 0.66);
     } else if (viewMode === 'reburn_matrix') {
-      // Reburn Matrix: all historical scars up to selectedYear rendered in vivid overlapping orange-red
-      // so areas burned 2x/3x/4x stack visually brighter
       map.setFilter('fires-historical-fill', ['all', ['<=', ['get', 'year'], selectedYear], causeCondition]);
       map.setFilter('fires-historical-outline', ['all', ['<=', ['get', 'year'], selectedYear], causeCondition]);
       map.setPaintProperty('fires-historical-fill', 'fill-color', '#f97316');
@@ -807,11 +646,10 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
       map.setPaintProperty('fires-active-year-fill', 'fill-opacity', 0.6);
     }
 
-    if (selectedFire) {
-      map.setFilter('fires-selected-highlight', ['==', ['get', 'id'], selectedFire.properties.id]);
-    } else {
-      map.setFilter('fires-selected-highlight', ['==', ['get', 'id'], 'NONE']);
-    }
+    map.setFilter(
+      'fires-selected-highlight',
+      selectedFire ? ['==', ['get', 'id'], selectedFire.properties.id] : ['==', ['get', 'id'], 'NONE']
+    );
   }, [mapReady, viewMode, selectedYear, selectedCauseFilter, selectedFire]);
 
   // Ignition Marker & Evolution Wavefront
@@ -851,10 +689,11 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     }
   }, [mapReady, activeDossier, evolutionStageIdx]);
 
-  // Fly to explicitly selected fire (with viewport-safe dynamic padding)
+  // Fly to explicitly selected fire (viewport-safe responsive padding)
   useEffect(() => {
     const map = mapRef.current;
-    const fire = selectedFireRef.current;
+    const cur = latestRef.current;
+    const fire = cur.selectedFire;
     if (!map || !mapReady || !fire || focusFireTs === 0) return;
 
     const [minX, minY, maxX, maxY] = fire.properties.bbox;
@@ -862,10 +701,19 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
     const w = container.clientWidth || 1200;
     const h = container.clientHeight || 800;
 
-    const rawLeft = leftCollapsedRef.current ? 48 : 330;
-    const rawRight = rightCollapsedRef.current ? 48 : 434;
-    const safeLeft = Math.min(rawLeft, Math.floor(w * 0.34));
-    const safeRight = Math.min(rawRight, Math.floor(w * 0.38));
+    const padding = cur.isCompact
+      ? {
+          top: Math.min(82, Math.floor(h * 0.14)),
+          bottom: Math.min(200, Math.floor(h * 0.28)),
+          left: 24,
+          right: 24
+        }
+      : {
+          top: Math.min(100, Math.floor(h * 0.14)),
+          bottom: Math.min(148, Math.floor(h * 0.2)),
+          left: Math.min(cur.leftCollapsed ? 48 : 330, Math.floor(w * 0.34)),
+          right: Math.min(cur.rightCollapsed ? 48 : 434, Math.floor(w * 0.38))
+        };
 
     map.fitBounds(
       [
@@ -873,42 +721,39 @@ export const NapaFireMap: React.FC<NapaFireMapProps> = ({
         [maxX, maxY]
       ],
       {
-        padding: {
-          top: Math.min(100, Math.floor(h * 0.14)),
-          bottom: Math.min(148, Math.floor(h * 0.2)),
-          left: safeLeft,
-          right: safeRight
-        },
-        maxZoom: 12.6,
-        pitch: layersRef.current.terrain3D ? 48 : 0,
-        duration: 1050
+        padding,
+        maxZoom: cur.isMobile ? 12.0 : 12.6,
+        pitch: cur.layers.terrain3D ? 46 : 0,
+        duration: 1000
       }
     );
   }, [mapReady, focusFireTs]);
 
-  // Smoothly return to full Napa Valley overview (e.g. when starting 60-year Play or Reset)
+  // Smoothly return to full Napa Valley overview
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || cameraOverviewTs === 0) return;
+    const cur = latestRef.current;
     map.easeTo({
       center: OVERVIEW_CENTER,
-      zoom: OVERVIEW_ZOOM,
-      pitch: layersRef.current.terrain3D ? OVERVIEW_PITCH_3D : 0,
-      bearing: layersRef.current.terrain3D ? OVERVIEW_BEARING_3D : 0,
-      duration: 950
+      zoom: cur.isMobile ? OVERVIEW_ZOOM_MOBILE : OVERVIEW_ZOOM_DESKTOP,
+      pitch: cur.layers.terrain3D ? OVERVIEW_PITCH_3D : 0,
+      bearing: cur.layers.terrain3D ? OVERVIEW_BEARING_3D : 0,
+      duration: 900
     });
   }, [mapReady, cameraOverviewTs]);
 
-  // Fly to specific OSM POI or Street View point when clicked inside Dossier or Search
+  // Fly to specific OSM POI or Landmark
   useEffect(() => {
     const map = mapRef.current;
-    const target = flyToRef.current;
+    const cur = latestRef.current;
+    const target = cur.flyToCoords;
     if (!map || !mapReady || !target) return;
     map.flyTo({
       center: [target.lon, target.lat],
       zoom: target.zoom || 14.2,
-      pitch: layersRef.current.terrain3D ? 55 : 0,
-      duration: 1050
+      pitch: cur.layers.terrain3D ? 54 : 0,
+      duration: 1000
     });
   }, [mapReady, flyToCoords?.ts]);
 

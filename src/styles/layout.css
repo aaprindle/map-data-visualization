@@ -1,0 +1,313 @@
+/* App Shell & Map Layer */
+.atlas-shell {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: var(--safe-top);
+}
+
+.map-viewport,
+.atlas-shell .map-viewport.maplibregl-map {
+  position: absolute !important;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+.wind-field-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* MapLibre Controls — Obsidian Glass & Drawer-Aware Offsets */
+.atlas-shell .maplibregl-ctrl-bottom-right {
+  bottom: 122px;
+  right: 436px;
+  z-index: 14;
+  transition: right 0.2s ease, bottom 0.2s ease;
+}
+
+.atlas-shell[data-right-collapsed='true'] .maplibregl-ctrl-bottom-right {
+  right: 16px;
+}
+
+.atlas-shell[data-compact='true'] .maplibregl-ctrl-bottom-right {
+  right: 10px;
+  bottom: calc(188px + var(--safe-bottom));
+}
+
+.atlas-shell[data-mobile='true'] .maplibregl-ctrl-bottom-right {
+  right: 8px;
+  bottom: calc(182px + var(--safe-bottom));
+}
+
+/* Hide redundant +/- zoom buttons on narrow touch screens where pinch-zoom is native */
+.atlas-shell[data-mobile='true'] .maplibregl-ctrl-group {
+  display: none;
+}
+
+.atlas-shell .maplibregl-ctrl-group {
+  background: var(--bg-surface) !important;
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-strong) !important;
+  border-radius: 9px !important;
+  box-shadow: var(--shadow-panel) !important;
+  overflow: hidden;
+}
+
+.atlas-shell .maplibregl-ctrl-group button {
+  background: transparent !important;
+  border-color: var(--border-subtle) !important;
+}
+
+.atlas-shell .maplibregl-ctrl-group button:hover {
+  background: rgba(249, 115, 22, 0.18) !important;
+}
+
+.atlas-shell .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: invert(0.92) sepia(0.08);
+}
+
+.atlas-shell .maplibregl-ctrl-scale {
+  background: var(--bg-surface) !important;
+  color: var(--text-secondary) !important;
+  border-color: var(--border-strong) !important;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+}
+
+.atlas-shell .maplibregl-ctrl-attrib.maplibregl-compact {
+  background: var(--bg-surface) !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid var(--border-subtle);
+}
+
+.atlas-shell .maplibregl-ctrl-attrib a {
+  color: #fdba74 !important;
+}
+
+.atlas-shell .maplibregl-ctrl-attrib-button {
+  filter: invert(0.9);
+}
+
+/* MapLibre Popup & Ignition Pin */
+.maplibregl-popup-content {
+  background: rgba(18, 16, 14, 0.96) !important;
+  backdrop-filter: blur(12px);
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-ember) !important;
+  border-radius: 8px !important;
+  padding: 9px 11px !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.7) !important;
+  font-family: var(--font-sans) !important;
+}
+
+.maplibregl-popup-tip {
+  border-top-color: rgba(249, 115, 22, 0.45) !important;
+}
+
+.ignition-marker {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(239, 68, 68, 0.92);
+  border: 2px solid #fff7ed;
+  box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.35), 0 0 18px #f97316;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 11px;
+  cursor: pointer;
+  animation: pulse-ember 2s infinite;
+}
+
+@keyframes pulse-ember {
+  0% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.7), 0 0 16px #ef4444; }
+  70% { box-shadow: 0 0 0 14px rgba(249, 115, 22, 0), 0 0 22px #f59e0b; }
+  100% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0), 0 0 16px #ef4444; }
+}
+
+/* Floating Wind / Live Playback Telemetry Pill */
+.wind-telemetry-pill {
+  position: absolute;
+  top: calc(74px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(18, 16, 14, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(249, 115, 22, 0.35);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wind-telemetry-pill strong {
+  color: #fdba74;
+}
+
+.wind-telemetry-pill.playback-live {
+  background: rgba(28, 16, 10, 0.94);
+  border-color: rgba(249, 115, 22, 0.72);
+  color: #fff7ed;
+  box-shadow: 0 0 22px rgba(249, 115, 22, 0.28), 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+.atlas-shell[data-mobile='true'] .wind-telemetry-pill {
+  top: calc(64px + var(--safe-top));
+  font-size: 0.68rem;
+  padding: 4px 10px;
+}
+
+/* Main Workspace Overlay */
+.workspace-overlay {
+  position: relative;
+  z-index: 15;
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 10px 14px;
+  pointer-events: none;
+  min-height: 0;
+  gap: 14px;
+}
+
+.workspace-overlay.compact {
+  padding: 0;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+/* Mobile Sheet Backdrop & Handle */
+.mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  background: rgba(6, 5, 4, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.sheet-handle-bar {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px 0;
+  flex-shrink: 0;
+}
+
+.sheet-handle-pill {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 244, 229, 0.26);
+}
+
+/* Collapsible Desktop Floating Rail Pills */
+.collapsed-rail-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-panel);
+  transition: all 0.16s ease;
+}
+
+.collapsed-rail-pill:hover {
+  border-color: var(--ember-orange);
+  background: rgba(249, 115, 22, 0.16);
+}
+
+/* Compact Floating Legend (Desktop) */
+.map-legend-floating {
+  position: absolute;
+  bottom: 122px;
+  left: calc(50% - 48px);
+  transform: translateX(-50%);
+  z-index: 16;
+  background: var(--bg-surface);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 5px 13px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  box-shadow: var(--shadow-panel);
+  pointer-events: auto;
+  transition: left 0.2s ease;
+}
+
+.atlas-shell[data-right-collapsed='true'] .map-legend-floating {
+  left: 50%;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.legend-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid #fff;
+}
+
+.legend-line {
+  width: 14px;
+  border-top: 2px dashed #facc15;
+}
+
+@media (max-width: 1320px) {
+  .map-legend-floating {
+    display: none;
+  }
+}
+
+@media (max-width: 1220px) {
+  .atlas-shell[data-compact='false'] .maplibregl-ctrl-bottom-right {
+    right: 374px;
+  }
+}

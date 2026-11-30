@@ -3,29 +3,25 @@ import { Flame, Wind } from 'lucide-react';
 import type {
   BasemapStyle,
   FireFeature,
-  FireGeoJSON,
   LayerToggles,
-  OsmLineGeoJSON,
-  OsmPoiGeoJSON,
   ViewMode
 } from './types/fire';
-import { LANDMARK_DOSSIERS, NAPA_LANDMARKS, type LandmarkDossier } from './data/landmarkFires';
+import { LANDMARK_DOSSIERS, type LandmarkDossier } from './data/landmarkFires';
 import { findDossierForFire } from './utils/fireEnrichment';
+import { useAtlasData } from './hooks/useAtlasData';
+import { useResponsiveMode } from './hooks/useMediaQuery';
+import { useAtlasSearch, type SearchResultItem } from './hooks/useAtlasSearch';
 import { NapaFireMap } from './components/NapaFireMap';
 import { WindFieldCanvas } from './components/WindFieldCanvas';
+import { HeaderBar } from './components/HeaderBar';
+import { ExplorerDrawer } from './components/ExplorerDrawer';
 import { DossierPanel, type DossierTab } from './components/DossierPanel';
-import {
-  HeaderBar,
-  LeftExplorerDrawer,
-  BottomTimelineDock
-} from './components/ControlsAndTimeline';
+import { TimelineDock } from './components/TimelineDock';
+import { MobileSheetNav, type ActiveMobileSheet } from './components/MobileSheetNav';
 
 export function App() {
-  const [firesData, setFiresData] = useState<FireGeoJSON | null>(null);
-  const [countiesData, setCountiesData] = useState<any | null>(null);
-  const [osmPois, setOsmPois] = useState<OsmPoiGeoJSON | null>(null);
-  const [osmPower, setOsmPower] = useState<OsmLineGeoJSON | null>(null);
-  const [osmRoads, setOsmRoads] = useState<OsmLineGeoJSON | null>(null);
+  const { firesData, countiesData, osmPois, osmPower, osmRoads, initialFire } = useAtlasData();
+  const { isMobile, isCompact } = useResponsiveMode();
 
   const [selectedYear, setSelectedYear] = useState<number>(2020);
   const [viewMode, setViewMode] = useState<ViewMode>('cumulative');
@@ -43,51 +39,34 @@ export function App() {
   });
 
   const [isOrbiting3D, setIsOrbiting3D] = useState<boolean>(false);
-  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
-  const [rightCollapsed, setRightCollapsed] = useState<boolean>(false);
 
-  const [selectedFire, setSelectedFire] = useState<FireFeature | null>(null);
+  // Desktop independent sidebars vs Compact/Mobile mutually exclusive bottom sheets (map-first!)
+  const [desktopLeftCollapsed, setDesktopLeftCollapsed] = useState<boolean>(false);
+  const [desktopRightCollapsed, setDesktopRightCollapsed] = useState<boolean>(false);
+  const [activeMobileSheet, setActiveMobileSheet] = useState<ActiveMobileSheet>('none');
+
+  // Fire selection & dossier state
+  const [userSelectedFire, setUserSelectedFire] = useState<FireFeature | null>(null);
+  const [hasExplicitSelection, setHasExplicitSelection] = useState<boolean>(false);
   const [activeDossier, setActiveDossier] = useState<LandmarkDossier | null>(LANDMARK_DOSSIERS[0]);
-  const [requestedDossierTab, setRequestedDossierTab] = useState<{ tab: DossierTab; ts: number } | null>(null);
+  const [dossierTab, setDossierTab] = useState<DossierTab>('evolution');
+
+  const selectedFire = hasExplicitSelection ? userSelectedFire : initialFire;
+
+  // Camera triggers
   const [focusFireTs, setFocusFireTs] = useState<number>(0);
   const [cameraOverviewTs, setCameraOverviewTs] = useState<number>(0);
   const [flyToCoords, setFlyToCoords] = useState<{ lon: number; lat: number; zoom?: number; ts: number } | null>(null);
 
+  // Playback state
   const [evolutionStageIdx, setEvolutionStageIdx] = useState<number>(0);
   const [isWatchingEvolution, setIsWatchingEvolution] = useState<boolean>(false);
   const [isPlayingYears, setIsPlayingYears] = useState<boolean>(false);
   const [isPausedMidTimeline, setIsPausedMidTimeline] = useState<boolean>(false);
 
+  // Search
   const [searchQuery, setSearchQuery] = useState<string>('');
-
-  // Load CAL FIRE FRAP & OpenStreetMap GeoJSON datasets
-  useEffect(() => {
-    const safeJson = (url: string) =>
-      fetch(url)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null);
-
-    const base = import.meta.env.BASE_URL;
-    Promise.all([
-      safeJson(`${base}data/napa_fires.geojson`),
-      safeJson(`${base}data/north_bay_counties.geojson`),
-      safeJson(`${base}data/napa_osm_pois.geojson`),
-      safeJson(`${base}data/napa_osm_power.geojson`),
-      safeJson(`${base}data/napa_osm_roads.geojson`)
-    ]).then(([fires, counties, pois, power, roads]) => {
-      if (fires) {
-        setFiresData(fires);
-        const initial = fires.features.find(
-          (f: FireFeature) => f.properties.year === 2020 && f.properties.rawName === 'HENNESSEY'
-        );
-        if (initial) setSelectedFire(initial);
-      }
-      if (counties) setCountiesData(counties);
-      if (pois) setOsmPois(pois);
-      if (power) setOsmPower(power);
-      if (roads) setOsmRoads(roads);
-    });
-  }, []);
+  const searchResults = useAtlasSearch(searchQuery, firesData, osmPois);
 
   // 60-year timeline playback loop
   useEffect(() => {
@@ -134,6 +113,11 @@ export function App() {
     };
   }, [firesData, selectedYear, selectedCauseFilter]);
 
+  const openDossierSurface = () => {
+    if (isCompact) setActiveMobileSheet('dossier');
+    else setDesktopRightCollapsed(false);
+  };
+
   const handleToggleLayer = (key: keyof LayerToggles) => {
     setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -141,14 +125,15 @@ export function App() {
   const handleSelectFire = (fire: FireFeature) => {
     setIsPlayingYears(false);
     setIsPausedMidTimeline(false);
-    setSelectedFire(fire);
+    setHasExplicitSelection(true);
+    setUserSelectedFire(fire);
     setSelectedYear(fire.properties.year);
     const matchedDossier = findDossierForFire(fire.properties);
     setActiveDossier(matchedDossier || null);
     setEvolutionStageIdx(0);
     setIsWatchingEvolution(false);
-    setRightCollapsed(false);
     setFocusFireTs(Date.now());
+    openDossierSurface();
   };
 
   const selectDossierWithTab = (dossier: LandmarkDossier, tab: DossierTab) => {
@@ -158,14 +143,16 @@ export function App() {
     setSelectedYear(dossier.year);
     setEvolutionStageIdx(0);
     setIsWatchingEvolution(false);
-    setRightCollapsed(false);
-    setRequestedDossierTab({ tab, ts: Date.now() });
+    setDossierTab(tab);
+    openDossierSurface();
+
     if (firesData) {
       const matchedFeat = firesData.features.find(
         (f) => f.properties.year === dossier.year && f.properties.rawName.includes(dossier.matchRawName)
       );
       if (matchedFeat) {
-        setSelectedFire(matchedFeat);
+        setHasExplicitSelection(true);
+        setUserSelectedFire(matchedFeat);
         setFocusFireTs(Date.now());
       } else {
         setFlyToCoords({
@@ -176,14 +163,6 @@ export function App() {
         });
       }
     }
-  };
-
-  const handleSelectLandmarkDossier = (dossier: LandmarkDossier) => {
-    selectDossierWithTab(dossier, 'evolution');
-  };
-
-  const handleSelectPolicyDossier = (dossier: LandmarkDossier) => {
-    selectDossierWithTab(dossier, 'policy');
   };
 
   const handleWatchSpecificYear = (yr: number) => {
@@ -198,19 +177,26 @@ export function App() {
         .sort((a, b) => b.properties.acres - a.properties.acres);
       if (firesInYr.length > 0) {
         const biggest = firesInYr[0];
-        setSelectedFire(biggest);
+        setHasExplicitSelection(true);
+        setUserSelectedFire(biggest);
         const d = findDossierForFire(biggest.properties);
         setActiveDossier(d || null);
         setEvolutionStageIdx(0);
-        setRightCollapsed(false);
-        setRequestedDossierTab({ tab: 'evolution', ts: Date.now() });
+        setDossierTab('evolution');
         setFocusFireTs(Date.now());
         setIsWatchingEvolution(Boolean(d));
+        if (isCompact) {
+          setActiveMobileSheet('none');
+        } else {
+          setDesktopRightCollapsed(false);
+        }
       } else {
-        setSelectedFire(null);
+        setHasExplicitSelection(true);
+        setUserSelectedFire(null);
         setActiveDossier(null);
         setIsWatchingEvolution(false);
         setCameraOverviewTs(Date.now());
+        if (isCompact) setActiveMobileSheet('none');
       }
     }
   };
@@ -223,11 +209,12 @@ export function App() {
     }
 
     setIsWatchingEvolution(false);
-    setSelectedFire(null);
+    setHasExplicitSelection(true);
+    setUserSelectedFire(null);
     setActiveDossier(null);
+    setActiveMobileSheet('none');
     setCameraOverviewTs(Date.now());
 
-    // Start cleanly from 1964 unless resuming a paused playback run
     if (!isPausedMidTimeline || selectedYear >= 2025) {
       setSelectedYear(1964);
     }
@@ -235,126 +222,27 @@ export function App() {
     setIsPlayingYears(true);
   };
 
-  // Universal Search across Fires, Policy Reforms, AVAs, AND OpenStreetMap Wineries & Fire Stations
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-
-    const results: Array<{
-      type: 'fire' | 'policy' | 'landmark' | 'osm';
-      title: string;
-      subtitle: string;
-      acres?: number;
-      year?: number;
-      fire?: FireFeature;
-      dossier?: LandmarkDossier;
-      coords?: [number, number];
-    }> = [];
-
-    for (const d of LANDMARK_DOSSIERS) {
-      if (
-        d.displayName.toLowerCase().includes(q) ||
-        d.subregion.toLowerCase().includes(q) ||
-        String(d.year).includes(q) ||
-        d.causeAnalysis.officialCause.toLowerCase().includes(q) ||
-        d.avaImpacted.some((ava) => ava.toLowerCase().includes(q))
-      ) {
-        results.push({
-          type: 'landmark',
-          title: `★ ${d.displayName}`,
-          subtitle: `${d.year} Landmark • ${d.causeAnalysis.officialCause.split('(')[0]}`,
-          acres: d.acresBurned,
-          year: d.year,
-          dossier: d
-        });
-      }
-      for (const ref of d.publicPolicyLegacy.reforms) {
-        if (
-          ref.code.toLowerCase().includes(q) ||
-          ref.title.toLowerCase().includes(q) ||
-          ref.summary.toLowerCase().includes(q)
-        ) {
-          results.push({
-            type: 'policy',
-            title: `⚖️ ${ref.code}: ${ref.title}`,
-            subtitle: `Enacted ${ref.yearEnacted} after ${d.displayName}`,
-            year: d.year,
-            dossier: d
-          });
-        }
-      }
-    }
-
-    if (osmPois) {
-      for (const poi of osmPois.features) {
-        if (
-          results.length < 14 &&
-          (poi.properties.name.toLowerCase().includes(q) ||
-            (poi.properties.address && poi.properties.address.toLowerCase().includes(q)))
-        ) {
-          const icon =
-            poi.properties.category === 'fire_station'
-              ? '🚒'
-              : poi.properties.category === 'hospital'
-              ? '🏥'
-              : '🍷';
-          results.push({
-            type: 'osm',
-            title: `${icon} ${poi.properties.name}`,
-            subtitle: `OpenStreetMap ${poi.properties.category.replace('_', ' ')} • ${poi.properties.address || 'Napa Valley'}`,
-            coords: poi.geometry.coordinates
-          });
-        }
-      }
-    }
-
-    if (firesData) {
-      for (const f of firesData.features) {
-        const p = f.properties;
-        if (
-          results.length < 18 &&
-          (p.name.toLowerCase().includes(q) ||
-            String(p.year) === q ||
-            p.cause.toLowerCase().includes(q))
-        ) {
-          results.push({
-            type: 'fire',
-            title: `${p.name} Fire (${p.year})`,
-            subtitle: `Cause: ${p.cause} • ${p.agencyCode}`,
-            acres: p.acres,
-            year: p.year,
-            fire: f
-          });
-        }
-      }
-    }
-
-    for (const lm of NAPA_LANDMARKS) {
-      if (results.length < 18 && lm.name.toLowerCase().includes(q)) {
-        results.push({
-          type: 'osm',
-          title: `📍 ${lm.name}`,
-          subtitle: lm.note || 'Napa Valley Landmark',
-          coords: lm.coords
-        });
-      }
-    }
-
-    return results.slice(0, 14);
-  }, [searchQuery, firesData, osmPois]);
-
-  const handleSelectSearchResult = (item: any) => {
+  const handleSelectSearchResult = (item: SearchResultItem) => {
     setSearchQuery('');
     if (item.type === 'policy' && item.dossier) {
-      handleSelectPolicyDossier(item.dossier);
+      selectDossierWithTab(item.dossier, 'policy');
     } else if (item.dossier) {
-      handleSelectLandmarkDossier(item.dossier);
+      selectDossierWithTab(item.dossier, 'evolution');
     } else if (item.fire) {
       handleSelectFire(item.fire);
     } else if (item.coords) {
+      setActiveMobileSheet('none');
       setFlyToCoords({ lon: item.coords[0], lat: item.coords[1], zoom: 14.5, ts: Date.now() });
     }
   };
+
+  const handleFlyToPoint = (lon: number, lat: number, zoom?: number) => {
+    if (isCompact) setActiveMobileSheet('none');
+    setFlyToCoords({ lon, lat, zoom, ts: Date.now() });
+  };
+
+  const isExplorerCollapsed = isCompact ? activeMobileSheet !== 'explorer' : desktopLeftCollapsed;
+  const isDossierCollapsed = isCompact ? activeMobileSheet !== 'dossier' : desktopRightCollapsed;
 
   const activeWindBearing = activeDossier?.primarySpreadBearingDeg ?? 225;
   const activeWindSpeed = activeDossier?.peakWindGustMph ?? 28;
@@ -362,8 +250,10 @@ export function App() {
   return (
     <div
       className="atlas-shell"
-      data-left-collapsed={leftCollapsed ? 'true' : 'false'}
-      data-right-collapsed={rightCollapsed ? 'true' : 'false'}
+      data-compact={isCompact ? 'true' : 'false'}
+      data-mobile={isMobile ? 'true' : 'false'}
+      data-left-collapsed={isExplorerCollapsed ? 'true' : 'false'}
+      data-right-collapsed={isDossierCollapsed ? 'true' : 'false'}
     >
       {/* 3D Terrain + OpenStreetMap + CAL FIRE Interactive Map */}
       <NapaFireMap
@@ -384,8 +274,10 @@ export function App() {
         evolutionStageIdx={evolutionStageIdx}
         isOrbiting3D={isOrbiting3D}
         onStopOrbit3D={() => setIsOrbiting3D(false)}
-        leftCollapsed={leftCollapsed}
-        rightCollapsed={rightCollapsed}
+        isMobile={isMobile}
+        isCompact={isCompact}
+        leftCollapsed={isExplorerCollapsed}
+        rightCollapsed={isDossierCollapsed}
         flyToCoords={flyToCoords}
         onSelectFire={handleSelectFire}
       />
@@ -399,6 +291,7 @@ export function App() {
 
       {/* Top Command & Layer Header */}
       <HeaderBar
+        isCompact={isCompact}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         searchResults={searchResults}
@@ -425,7 +318,8 @@ export function App() {
         </div>
       ) : (
         layers.windParticles &&
-        activeDossier && (
+        activeDossier &&
+        !isMobile && (
           <div className="wind-telemetry-pill" aria-label="Historical Wind Telemetry">
             <Wind size={13} color="#fb923c" />
             <span>
@@ -436,9 +330,18 @@ export function App() {
         )
       )}
 
-      {/* Main Collapsible Side Drawers */}
-      <main className="workspace-overlay">
-        <LeftExplorerDrawer
+      {/* Mobile / Tablet tap-to-dismiss sheet backdrop */}
+      {isCompact && activeMobileSheet !== 'none' && (
+        <div
+          className="mobile-sheet-backdrop"
+          aria-hidden="true"
+          onClick={() => setActiveMobileSheet('none')}
+        />
+      )}
+
+      {/* Main Collapsible Side Drawers (Desktop) / Slide-Up Sheets (Mobile & Tablet) */}
+      <main className={`workspace-overlay ${isCompact ? 'compact' : ''}`}>
+        <ExplorerDrawer
           firesData={firesData}
           selectedYear={selectedYear}
           viewMode={viewMode}
@@ -446,10 +349,14 @@ export function App() {
           onSelectCauseFilter={setSelectedCauseFilter}
           selectedFire={selectedFire}
           activeDossier={activeDossier}
-          isCollapsed={leftCollapsed}
-          onToggleCollapse={() => setLeftCollapsed((v) => !v)}
-          onSelectLandmarkDossier={handleSelectLandmarkDossier}
-          onSelectPolicyDossier={handleSelectPolicyDossier}
+          isCompact={isCompact}
+          isCollapsed={isExplorerCollapsed}
+          onToggleCollapse={() => {
+            if (isCompact) setActiveMobileSheet((s) => (s === 'explorer' ? 'none' : 'explorer'));
+            else setDesktopLeftCollapsed((v) => !v);
+          }}
+          onSelectLandmarkDossier={(d) => selectDossierWithTab(d, 'evolution')}
+          onSelectPolicyDossier={(d) => selectDossierWithTab(d, 'policy')}
           onSelectFire={handleSelectFire}
         />
 
@@ -461,9 +368,14 @@ export function App() {
           osmRoads={osmRoads}
           evolutionStageIdx={evolutionStageIdx}
           isWatchingEvolution={isWatchingEvolution}
-          isCollapsed={rightCollapsed}
-          requestedTab={requestedDossierTab}
-          onToggleCollapse={() => setRightCollapsed((v) => !v)}
+          isCompact={isCompact}
+          isCollapsed={isDossierCollapsed}
+          activeTab={dossierTab}
+          onTabChange={setDossierTab}
+          onToggleCollapse={() => {
+            if (isCompact) setActiveMobileSheet((s) => (s === 'dossier' ? 'none' : 'dossier'));
+            else setDesktopRightCollapsed((v) => !v);
+          }}
           onSelectStage={(idx) => {
             setIsWatchingEvolution(false);
             setEvolutionStageIdx(idx);
@@ -478,46 +390,62 @@ export function App() {
             }
             setIsWatchingEvolution((v) => !v);
           }}
-          onFlyToPoint={(lon, lat, zoom) => setFlyToCoords({ lon, lat, zoom, ts: Date.now() })}
+          onFlyToPoint={handleFlyToPoint}
         />
       </main>
 
-      {/* Compact Floating Legend */}
-      <div className="map-legend-floating" aria-label="Map Legend">
-        <div className="legend-item">
-          <span className="legend-swatch" style={{ background: '#ef4444', border: '1px solid #fff7ed' }} />
-          <span>{selectedYear} Active</span>
+      {/* Compact Floating Legend (Desktop) */}
+      {!isCompact && (
+        <div className="map-legend-floating" aria-label="Map Legend">
+          <div className="legend-item">
+            <span className="legend-swatch" style={{ background: '#ef4444', border: '1px solid #fff7ed' }} />
+            <span>{selectedYear} Active</span>
+          </div>
+          <div className="legend-item">
+            <span className="legend-swatch" style={{ background: 'rgba(217, 119, 6, 0.45)', border: '1px solid #fb923c' }} />
+            <span>{viewMode === 'reburn_matrix' ? 'Overlap Scars' : 'Prior Scars'}</span>
+          </div>
+          {layers.osmWineries && (
+            <div className="legend-item">
+              <span className="legend-dot" style={{ background: '#e11d48' }} />
+              <span>OSM Wineries</span>
+            </div>
+          )}
+          {layers.osmEmergency && (
+            <div className="legend-item">
+              <span className="legend-dot" style={{ background: '#38bdf8' }} />
+              <span>OSM Fire/Hosp</span>
+            </div>
+          )}
+          {layers.osmPowerLines && (
+            <div className="legend-item">
+              <span className="legend-line" style={{ borderColor: '#facc15' }} />
+              <span>HV Power</span>
+            </div>
+          )}
         </div>
-        <div className="legend-item">
-          <span className="legend-swatch" style={{ background: 'rgba(217, 119, 6, 0.45)', border: '1px solid #fb923c' }} />
-          <span>{viewMode === 'reburn_matrix' ? 'Overlap Scars' : 'Prior Scars'}</span>
-        </div>
-        {layers.osmWineries && (
-          <div className="legend-item">
-            <span className="legend-dot" style={{ background: '#e11d48' }} />
-            <span>OSM Wineries</span>
-          </div>
-        )}
-        {layers.osmEmergency && (
-          <div className="legend-item">
-            <span className="legend-dot" style={{ background: '#38bdf8' }} />
-            <span>OSM Fire/Hosp</span>
-          </div>
-        )}
-        {layers.osmPowerLines && (
-          <div className="legend-item">
-            <span className="legend-line" style={{ borderColor: '#facc15' }} />
-            <span>HV Power</span>
-          </div>
-        )}
-      </div>
+      )}
+
+      {/* Mobile / Tablet Quick Sheet Bar right above Timeline */}
+      {isCompact && (
+        <MobileSheetNav
+          activeSheet={activeMobileSheet}
+          selectedYear={selectedYear}
+          selectedFire={selectedFire}
+          activeDossier={activeDossier}
+          onToggleSheet={(sheet) =>
+            setActiveMobileSheet((prev) => (prev === sheet ? 'none' : sheet))
+          }
+        />
+      )}
 
       {/* Bottom 60-Year Histogram Scrubber */}
-      <BottomTimelineDock
+      <TimelineDock
         firesData={firesData}
         selectedYear={selectedYear}
         isPlayingYears={isPlayingYears}
         isPausedMidTimeline={isPausedMidTimeline}
+        isMobile={isMobile}
         onSelectYear={(yr) => {
           setIsPlayingYears(false);
           setIsPausedMidTimeline(false);
@@ -536,8 +464,10 @@ export function App() {
           setSelectedYear(2025);
           setViewMode('cumulative');
           setSelectedCauseFilter('ALL');
-          setSelectedFire(null);
+          setHasExplicitSelection(true);
+          setUserSelectedFire(null);
           setActiveDossier(null);
+          setActiveMobileSheet('none');
           setCameraOverviewTs(Date.now());
         }}
         onWatchSpecificYear={handleWatchSpecificYear}

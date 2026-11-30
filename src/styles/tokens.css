@@ -1,0 +1,95 @@
+:root {
+  --bg-obsidian: #0b0a09;
+  --bg-surface: rgba(18, 16, 14, 0.88);
+  --bg-surface-elevated: rgba(24, 21, 18, 0.96);
+  --bg-card: rgba(31, 27, 23, 0.76);
+  --bg-card-hover: rgba(44, 38, 31, 0.9);
+  --border-subtle: rgba(255, 244, 229, 0.09);
+  --border-strong: rgba(255, 244, 229, 0.18);
+  --border-ember: rgba(249, 115, 22, 0.45);
+
+  --text-primary: #f6f2eb;
+  --text-secondary: #bdb3a4;
+  --text-muted: #8a8072;
+
+  --ember-gold: #f59e0b;
+  --ember-orange: #f97316;
+  --ember-crimson: #ef4444;
+  --vineyard-sage: #22c55e;
+  --water-teal: #38bdf8;
+  --winery-rose: #fb7185;
+
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: var(--bg-obsidian);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(189, 179, 164, 0.22);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(249, 115, 22, 0.55);
+}
+
+.glass-panel {
+  background: var(--bg-surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+}
+
+.subtle-icon-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 6px;
+  transition: all 0.15s ease;
+}
+
+.subtle-icon-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 244, 229, 0.08);
+}

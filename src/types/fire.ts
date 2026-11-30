@@ -37,6 +37,21 @@ export interface FireGeoJSON {
   features: FireFeature[];
 }
 
+export interface CountyGeoJSON {
+  type: 'FeatureCollection';
+  features: Array<{
+    type: 'Feature';
+    properties: {
+      name: string;
+      isNapa: boolean;
+    };
+    geometry: {
+      type: 'Polygon' | 'MultiPolygon';
+      coordinates: any;
+    };
+  }>;
+}
+
 export interface OsmPoiProperties {
   osmId: number;
   osmType: string;
